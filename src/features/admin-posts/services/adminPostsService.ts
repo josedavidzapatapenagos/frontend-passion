@@ -77,6 +77,23 @@ const normalizeListItem = (input: unknown): AdminPendingPostListItem => {
 const normalizeDetail = (input: unknown): AdminPendingPostDetail => {
   const post = asRecord(input);
   const price = asRecord(post.price);
+  const contents = Array.isArray(post.contents)
+    ? post.contents.flatMap((item, index) => {
+        const content = asRecord(item);
+        const contentUrl = readString(content.contentUrl, content.url);
+
+        if (!contentUrl) {
+          return [];
+        }
+
+        return [{
+          id: readString(content.id) || `content-${index}`,
+          contentType: readString(content.contentType, content.type)?.toUpperCase() || "IMAGE",
+          contentUrl,
+          createdAt: readString(content.createdAt),
+        }];
+      })
+    : [];
 
   return {
     id: readString(post.id, post.postId) || "",
@@ -90,6 +107,7 @@ const normalizeDetail = (input: unknown): AdminPendingPostDetail => {
         post.imageUrl,
         post.thumbnailUrl
       ) || null,
+    contents,
     priceAmount: readNumber(post.priceAmount, post.amount, price.amount),
     currency: readString(post.currency, price.currency),
     createdAt: readString(post.createdAt, post.creationDate, post.createdOn),
@@ -208,5 +226,6 @@ export const getPendingPostsErrorMessage = (error: unknown): string => {
     forbiddenMessage: "No tienes permisos para revisar publicaciones.",
     notFoundMessage: "La publicación ya no se encuentra disponible.",
     conflictMessage: "La publicación ya fue revisada por otro administrador.",
+    allowBackendMessageForServerError: true,
   });
 };

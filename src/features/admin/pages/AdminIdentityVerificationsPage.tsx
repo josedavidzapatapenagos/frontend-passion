@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, RefreshCw, ShieldCheck, XCircle } from "lucide-react";
+import { ConfirmationDialog } from "@/components/common/ConfirmationDialog";
 import { EmptyState } from "@/components/common/EmptyState";
 import { InfoCard } from "@/components/common/InfoCard";
 import { useNotification } from "@/hooks/useNotification";
@@ -10,12 +12,14 @@ import {
 } from "@/features/admin/services/adminIdentityVerificationService";
 import { getUserFacingErrorMessage } from "@/utils/errors/errorMapper";
 import { useAccountPermissions } from "@/features/auth/services/accountPermissions";
+import { IdentityVerificationDetail } from "@/features/admin/components/IdentityVerificationDetail";
 
 export const AdminIdentityVerificationsPage = () => {
   const { success, error: notifyError, warning } = useNotification();
   const { hasPermission } = useAccountPermissions();
   const canApprove = hasPermission("MODEL_REGISTRATION_APPROVE");
   const canReject = hasPermission("MODEL_REGISTRATION_REJECT");
+  const canView = hasPermission("MODEL_REGISTRATION_VIEW");
   const [items, setItems] = useState<PendingIdentityVerification[]>([]);
   const [page, setPage] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
@@ -23,8 +27,11 @@ export const AdminIdentityVerificationsPage = () => {
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
   const [selectedRejectId, setSelectedRejectId] = useState<string | null>(null);
+  const [selectedApproveId, setSelectedApproveId] = useState<string | null>(null);
+  const [listRevision, setListRevision] = useState(0);
+  const processingRef = useRef<string | null>(null);
 
-  const loadPending = useCallback(async (targetPage = page) => {
+  const loadPending = useCallback(async (targetPage: number) => {
     setLoading(true);
 
     try {
@@ -32,6 +39,7 @@ export const AdminIdentityVerificationsPage = () => {
       setItems(response.content || []);
       setTotalPages(response.totalPages || 0);
       setPage(response.number || 0);
+      setListRevision((revision) => revision + 1);
     } catch (err: unknown) {
       notifyError({
         title: "No se pudo cargar el listado",
@@ -43,26 +51,37 @@ export const AdminIdentityVerificationsPage = () => {
     } finally {
       setLoading(false);
     }
-  }, [notifyError, page]);
+  }, [notifyError]);
 
   const handleApprove = async (id: string) => {
+    if (processingRef.current) {
+      return;
+    }
+
+    processingRef.current = id;
     setProcessingId(id);
 
     try {
       await approveIdentityVerification(id);
+      setItems((currentItems) => currentItems.filter((item) => item.id !== id));
+      setSelectedApproveId(null);
+      setSelectedRejectId(null);
+      setRejectionReason("");
       success({
         title: "Verificación aprobada",
-        description: "La verificación ya fue aprobada correctamente.",
+        description: "La decisión fue registrada y la modelo será notificada por correo.",
       });
-      await loadPending(page);
+      void loadPending(page);
     } catch (err: unknown) {
       notifyError({
         title: "No se pudo aprobar",
         description: getUserFacingErrorMessage(err, {
           defaultMessage: "No se pudo aprobar la solicitud.",
+          allowBackendMessageForServerError: true,
         }),
       });
     } finally {
+      processingRef.current = null;
       setProcessingId(null);
     }
   };
@@ -76,25 +95,34 @@ export const AdminIdentityVerificationsPage = () => {
       return;
     }
 
+    if (processingRef.current) {
+      return;
+    }
+
+    processingRef.current = id;
     setProcessingId(id);
 
     try {
-      await rejectIdentityVerification(id, rejectionReason.trim());
+      await rejectIdentityVerification(id, rejectionReason);
+      setItems((currentItems) => currentItems.filter((item) => item.id !== id));
+      setSelectedApproveId(null);
       success({
         title: "Verificación rechazada",
-        description: "La verificación quedó marcada para correcciones.",
+        description: "El rechazo fue registrado y comunicado por correo a la modelo.",
       });
       setRejectionReason("");
       setSelectedRejectId(null);
-      await loadPending(page);
+      void loadPending(page);
     } catch (err: unknown) {
       notifyError({
         title: "No se pudo rechazar",
         description: getUserFacingErrorMessage(err, {
           defaultMessage: "No se pudo rechazar la solicitud.",
+          allowBackendMessageForServerError: true,
         }),
       });
     } finally {
+      processingRef.current = null;
       setProcessingId(null);
     }
   };
@@ -105,14 +133,14 @@ export const AdminIdentityVerificationsPage = () => {
 
   return (
     <div className="min-h-screen p-6 md:p-10 vp-text-primary">
-      <div className="max-w-6xl mx-auto vp-surface border vp-border rounded-3xl p-6 md:p-8">
+      <div className="max-w-6xl mx-auto vp-surface border vp-border rounded-3xl p-5 md:p-8 shadow-sm">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-2xl md:text-3xl font-black text-[#FD0083]">
               Verificacion de identidad
             </h2>
             <p className="mt-2 vp-text-muted">
-              Solicitudes pendientes para revision administrativa.
+              Revisa los datos y documentos de cada solicitud pendiente.
             </p>
           </div>
 
@@ -120,8 +148,9 @@ export const AdminIdentityVerificationsPage = () => {
             type="button"
             onClick={() => loadPending(page)}
             disabled={loading}
-            className="px-4 py-2 rounded-xl bg-[#00BCD4] text-[#012a33] font-bold hover:opacity-90 disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#00BCD4] text-[#012a33] font-bold hover:opacity-90 disabled:opacity-50"
           >
+            <RefreshCw className="h-4 w-4" aria-hidden="true" />
             {loading ? "Cargando..." : "Actualizar"}
           </button>
         </div>
@@ -133,7 +162,7 @@ export const AdminIdentityVerificationsPage = () => {
           />
         </div>
 
-        <div className="mt-6 space-y-4">
+        <div className="mt-6 space-y-6">
           {items.length === 0 && !loading && (
             <EmptyState
               title="No hay verificaciones pendientes"
@@ -142,68 +171,65 @@ export const AdminIdentityVerificationsPage = () => {
           )}
 
           {items.map((item) => (
-            <div key={item.id} className="rounded-2xl border vp-border vp-surface-soft p-4">
-              <div className="grid grid-cols-1 md:grid-cols-5 gap-3 text-sm">
-                <p><span className="vp-text-muted">ID:</span> {item.id}</p>
-                <p><span className="vp-text-muted">Modelo:</span> {item.modelAlias || item.modelId || "-"}</p>
-                <p><span className="vp-text-muted">Documento:</span> {item.documentType || "-"}</p>
-                <p><span className="vp-text-muted">Numero:</span> {item.documentNumber || "-"}</p>
-                <p>
-                  <span className="vp-text-muted">Enviado:</span>{" "}
-                  {item.submittedAt || item.submissionDate
-                    ? new Date(item.submittedAt || item.submissionDate || "").toLocaleString()
-                    : "-"}
-                </p>
-              </div>
-
-              {(canApprove || canReject) && (
-              <div className="mt-4 flex flex-wrap gap-2">
-                {canApprove && (
-                <button
-                  type="button"
-                  onClick={() => handleApprove(item.id)}
-                  disabled={processingId === item.id}
-                  className="px-4 py-2 rounded-xl bg-green-500 text-white font-bold hover:opacity-90 disabled:opacity-50"
-                >
-                  Aprobar
-                </button>
-                )}
-
-                {canReject && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSelectedRejectId((prev) => (prev === item.id ? null : item.id));
-                  }}
-                  disabled={processingId === item.id}
-                  className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold hover:opacity-90 disabled:opacity-50"
-                >
-                  Rechazar
-                </button>
-                )}
-              </div>
-              )}
-
-              {canReject && selectedRejectId === item.id && (
-                <div className="mt-3 space-y-2">
-                  <textarea
-                    value={rejectionReason}
-                    onChange={(event) => setRejectionReason(event.target.value)}
-                    placeholder="Motivo de rechazo"
-                    className="w-full rounded-xl vp-input border px-4 py-3"
-                  />
-
-                  <button
-                    type="button"
-                    onClick={() => handleReject(item.id)}
-                    disabled={processingId === item.id}
-                    className="px-4 py-2 rounded-xl bg-red-500 text-white font-bold hover:opacity-90 disabled:opacity-50"
-                  >
-                    Confirmar rechazo
-                  </button>
+            <article key={item.id} className="overflow-hidden rounded-3xl border vp-border vp-surface-soft shadow-sm">
+              <div className="flex items-start gap-3 border-b vp-border px-5 py-4 sm:px-6">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FD0083]/10 text-[#FD0083]">
+                  <ShieldCheck className="h-5 w-5" aria-hidden="true" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="font-bold">Solicitud de verificación</h3>
+                  <p className="mt-1 break-all text-xs vp-text-muted">ID: {item.id}</p>
                 </div>
-              )}
-            </div>
+              </div>
+
+              <div className="px-5 pb-5 sm:px-6 sm:pb-6">
+                {canView ? (
+                  <IdentityVerificationDetail key={`${item.id}-${listRevision}`} id={item.id} />
+                ) : (
+                  <div className="mt-5 grid gap-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
+                    <p className="break-words"><span className="vp-text-muted">Modelo:</span> {item.modelAlias || item.modelId || "No disponible"}</p>
+                    <p><span className="vp-text-muted">Documento:</span> {item.documentType || "No disponible"}</p>
+                    <p><span className="vp-text-muted">Número:</span> {item.documentNumber || "No disponible"}</p>
+                    <p><span className="vp-text-muted">Enviado:</span> {item.submittedAt || item.submissionDate ? new Date(item.submittedAt || item.submissionDate || "").toLocaleString() : "-"}</p>
+                  </div>
+                )}
+
+                {(canApprove || canReject) && (
+                  <div className="mt-6 flex flex-wrap gap-3 border-t vp-border pt-5">
+                    {canApprove && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedRejectId(null);
+                          setRejectionReason("");
+                          setSelectedApproveId(item.id);
+                        }}
+                        disabled={processingId !== null}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                        {processingId === item.id ? "Procesando..." : "Aprobar verificación"}
+                      </button>
+                    )}
+                    {canReject && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedApproveId(null);
+                          setSelectedRejectId(item.id);
+                          setRejectionReason("");
+                        }}
+                        disabled={processingId !== null}
+                        className="inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl border border-rose-500/40 text-rose-700 dark:text-rose-300 font-bold hover:bg-rose-500/10 disabled:opacity-50"
+                      >
+                        <XCircle className="h-4 w-4" aria-hidden="true" />
+                        Rechazar verificación
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            </article>
           ))}
         </div>
 
@@ -231,6 +257,76 @@ export const AdminIdentityVerificationsPage = () => {
           </button>
         </div>
       </div>
+
+      <ConfirmationDialog
+        open={Boolean(selectedApproveId)}
+        title="¿Deseas aprobar esta verificación?"
+        tone="success"
+        confirmLabel="Aprobar verificación"
+        loadingLabel="Aprobando..."
+        loading={Boolean(selectedApproveId && processingId === selectedApproveId)}
+        description="La identidad quedará aprobada y la modelo recibirá una confirmación por correo."
+        onCancel={() => setSelectedApproveId(null)}
+        onConfirm={() => {
+          if (selectedApproveId) {
+            void handleApprove(selectedApproveId);
+          }
+        }}
+      />
+
+      <ConfirmationDialog
+        open={Boolean(selectedRejectId)}
+        title="¿Deseas rechazar esta verificación?"
+        tone="error"
+        confirmLabel="Confirmar rechazo"
+        loadingLabel="Rechazando..."
+        confirmDisabled={!rejectionReason.trim()}
+        loading={Boolean(selectedRejectId && processingId === selectedRejectId)}
+        description={
+          <div className="space-y-4">
+            <p>El mismo motivo se conservará en la decisión y se enviará por correo a la modelo.</p>
+            <div>
+              <label htmlFor="identity-rejection-reason" className="block font-semibold">
+                Motivo del rechazo
+              </label>
+              <textarea
+                id="identity-rejection-reason"
+                data-dialog-initial-focus
+                value={rejectionReason}
+                onChange={(event) => setRejectionReason(event.target.value)}
+                required
+                rows={5}
+                disabled={Boolean(selectedRejectId && processingId === selectedRejectId)}
+                aria-invalid={!rejectionReason.trim()}
+                aria-describedby="identity-rejection-help"
+                className="mt-2 w-full rounded-xl vp-input border px-4 py-3 disabled:opacity-60"
+              />
+              <p id="identity-rejection-help" className="mt-1 text-xs vp-text-muted">
+                El motivo es obligatorio.
+              </p>
+            </div>
+            {rejectionReason ? (
+              <div className="rounded-xl vp-surface-soft p-3">
+                <p className="text-xs font-bold uppercase tracking-wide vp-text-muted">
+                  Motivo que recibirá la modelo
+                </p>
+                <p
+                  aria-label="Motivo exacto que recibirá la modelo"
+                  className="mt-2 whitespace-pre-wrap break-words"
+                >
+                  {rejectionReason}
+                </p>
+              </div>
+            ) : null}
+          </div>
+        }
+        onCancel={() => setSelectedRejectId(null)}
+        onConfirm={() => {
+          if (selectedRejectId) {
+            void handleReject(selectedRejectId);
+          }
+        }}
+      />
     </div>
   );
 };

@@ -10,6 +10,7 @@ type ErrorMapperOptions = {
   allowBackendMessageForBadRequest?: boolean;
   allowBackendMessageForConflict?: boolean;
   allowBackendMessageForForbidden?: boolean;
+  allowBackendMessageForServerError?: boolean;
 };
 
 const TECHNICAL_PATTERNS = [
@@ -77,6 +78,7 @@ export const getUserFacingErrorMessage = (
     allowBackendMessageForBadRequest = true,
     allowBackendMessageForConflict = true,
     allowBackendMessageForForbidden = false,
+    allowBackendMessageForServerError = false,
   } = options;
 
   if (!axios.isAxiosError(error)) {
@@ -84,6 +86,10 @@ export const getUserFacingErrorMessage = (
   }
 
   if (!error.response) {
+    if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
+      return "La solicitud tardó demasiado. Inténtalo nuevamente.";
+    }
+
     return "No pudimos comunicarnos con el servidor. Verifica tu conexión e inténtalo nuevamente.";
   }
 
@@ -102,6 +108,10 @@ export const getUserFacingErrorMessage = (
     return allowBackendMessageForForbidden && backendMessage ? backendMessage : forbiddenMessage;
   }
 
+  if (status === 408) {
+    return "La solicitud tardó demasiado. Inténtalo nuevamente.";
+  }
+
   if (status === 404) {
     return notFoundMessage;
   }
@@ -110,8 +120,18 @@ export const getUserFacingErrorMessage = (
     return allowBackendMessageForConflict && backendMessage ? backendMessage : conflictMessage;
   }
 
+  if (status === 422) {
+    return backendMessage || "La información enviada no pudo ser procesada.";
+  }
+
+  if (status === 429) {
+    return "Se han realizado demasiadas solicitudes. Espera un momento e inténtalo nuevamente.";
+  }
+
   if (status >= 500) {
-    return "Ocurrió un problema inesperado.";
+    return allowBackendMessageForServerError && backendMessage
+      ? backendMessage
+      : "Ocurrió un problema inesperado.";
   }
 
   return backendMessage || defaultMessage;
