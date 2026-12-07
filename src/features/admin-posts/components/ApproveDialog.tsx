@@ -12,9 +12,10 @@ export const ApproveDialog = ({ open, loading, onCancel, onConfirm }: ApproveDia
     <ConfirmationDialog
       open={open}
       title="¿Deseas aprobar esta publicación?"
-      description="Una vez aprobada estará disponible para los usuarios. Revisa cuidadosamente la información antes de continuar."
+      description="La publicación quedará disponible para los usuarios y la modelo recibirá una confirmación por correo. Revisa cuidadosamente la información antes de continuar."
       tone="warning"
-      confirmLabel={loading ? "Aprobando..." : "Aprobar"}
+      confirmLabel="Aprobar"
+      loadingLabel="Aprobando..."
       onCancel={onCancel}
       onConfirm={onConfirm}
       loading={loading}

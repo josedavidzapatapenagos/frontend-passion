@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNotification } from "@/hooks/useNotification";
 import {
   approvePendingPost,
@@ -92,6 +92,7 @@ export const usePendingPostsReview = () => {
   const [approveDialog, setApproveDialog] = useState<ConfirmDialogState>(null);
   const [rejectDialog, setRejectDialog] = useState<ConfirmDialogState>(null);
   const [rejectionReason, setRejectionReason] = useState("");
+  const processingPostRef = useRef<string | null>(null);
 
   const rejectionError = useMemo(() => validateRejectionReason(rejectionReason), [rejectionReason]);
   const canSubmitRejection = !rejectionError;
@@ -200,18 +201,27 @@ export const usePendingPostsReview = () => {
   );
 
   const requestApprove = useCallback((postId: string) => {
+    if (processingPostRef.current) {
+      return;
+    }
+
     setApproveDialog({ postId });
   }, []);
 
   const cancelApprove = useCallback(() => {
+    if (processingPostRef.current) {
+      return;
+    }
+
     setApproveDialog(null);
   }, []);
 
   const confirmApprove = useCallback(async () => {
-    if (!approveDialog) {
+    if (!approveDialog || processingPostRef.current) {
       return;
     }
 
+    processingPostRef.current = approveDialog.postId;
     setProcessingPostId(approveDialog.postId);
     setFeedback(null);
 
@@ -223,7 +233,7 @@ export const usePendingPostsReview = () => {
       setRejectionReason("");
       success({
         title: "Publicación aprobada",
-        description: "La publicación ya puede mostrarse a los usuarios.",
+        description: "La decisión fue registrada y la modelo será notificada por correo.",
       });
     } catch (error: unknown) {
       setFeedback({
@@ -231,22 +241,31 @@ export const usePendingPostsReview = () => {
         message: getPendingPostsErrorMessage(error),
       });
     } finally {
+      processingPostRef.current = null;
       setProcessingPostId(null);
     }
   }, [approveDialog, removeReviewedPostLocally, success]);
 
   const openReject = useCallback((postId: string) => {
+    if (processingPostRef.current) {
+      return;
+    }
+
     setRejectDialog({ postId });
     setRejectionReason("");
   }, []);
 
   const cancelReject = useCallback(() => {
+    if (processingPostRef.current) {
+      return;
+    }
+
     setRejectDialog(null);
     setRejectionReason("");
   }, []);
 
   const confirmReject = useCallback(async () => {
-    if (!rejectDialog) {
+    if (!rejectDialog || processingPostRef.current) {
       return;
     }
 
@@ -254,12 +273,13 @@ export const usePendingPostsReview = () => {
       return;
     }
 
+    processingPostRef.current = rejectDialog.postId;
     setProcessingPostId(rejectDialog.postId);
     setFeedback(null);
 
     try {
       await rejectPendingPost(rejectDialog.postId, {
-        rejectionReason: rejectionReason.trim(),
+        rejectionReason,
       });
 
       removeReviewedPostLocally(rejectDialog.postId);
@@ -268,7 +288,7 @@ export const usePendingPostsReview = () => {
       setRejectionReason("");
       success({
         title: "Publicación rechazada",
-        description: "La publicación quedó marcada para correcciones antes de volver a enviarse.",
+        description: "El rechazo fue registrado y comunicado por correo a la modelo.",
       });
     } catch (error: unknown) {
       setFeedback({
@@ -276,6 +296,7 @@ export const usePendingPostsReview = () => {
         message: getPendingPostsErrorMessage(error),
       });
     } finally {
+      processingPostRef.current = null;
       setProcessingPostId(null);
     }
   }, [canSubmitRejection, rejectDialog, rejectionReason, removeReviewedPostLocally, success]);
